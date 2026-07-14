@@ -1,5 +1,39 @@
 # SM3-Text-to-Query: <ins>S</ins>ynthetic <ins>M</ins>ulti-<ins>M</ins>odel <ins>M</ins>edical Text-to-Query Benchmark
 
+> ## 🔁 About this fork: SQL vs. MQL with GPT-5.4-nano (2026)
+>
+> This is a fork of the original benchmark repository
+> [**jf87/SM3-Text-to-Query**](https://github.com/jf87/SM3-Text-to-Query) (NeurIPS 2024).
+> All benchmark data, question templates, and the core experiment code come from the
+> original authors — please cite their paper (below) if you use any of it.
+>
+> **What we re-did and why.** The published results were produced with 2024-era models
+> (GPT-3.5-turbo, Llama3-8B/70B, Gemini). Models have improved several generations since,
+> and no results with newer models were available. We re-ran the **SQL vs. MQL** comparison
+> — the two most widely used query languages in the benchmark — with **`gpt-5.4-nano`**
+> (snapshot `gpt-5.4-nano-2026-03-17`) on 1,300 stratified dev questions × 3 schema prompt
+> types (7,800 API calls total).
+>
+> **Headline:** SQL remains decisively easier for LLMs than MQL — 58.5% vs. 43.5%
+> execution accuracy few-shot, and 48.0% vs. 18.4% zero-shot — confirming the paper's
+> core finding at much higher absolute accuracy.
+> **📊 Full analysis, charts, and methodology: [RESULTS.md](./RESULTS.md)**
+>
+> Changes made in this fork:
+> - **Re-run with a 2026 model**: results + per-call evidence logs (OpenAI response ids,
+>   exact model snapshot, token usage, run manifests with git commit) under
+>   `data/results/{sql,mql}/EXP1/dev_1300/`.
+> - **Runner improvements** (`src/run_experiments/run_llm_common.py`): any OpenAI model id
+>   supported via `OPENAI_API_KEY` env (no hardcoded org/project), new `--prompt_types`
+>   flag, arbitrary dataset csv names, JSONL evidence logging per call.
+> - **MongoDB loader fix** (`src/docker_configuration/standard/mongodb/setup-mongodb.py`):
+>   the original per-document `$push` embedding timed out and left a partial database;
+>   rewritten to build patient documents in memory — full load now takes seconds.
+> - **New dataset split**: `data/train_dev/dev_1300.csv`, a 1,300-question stratified
+>   sample (by `question_type`, seed 42) of the 2,000-question dev set.
+> - **Execution-accuracy evaluation** used for the re-run: value-based, order-insensitive
+>   result comparison applied identically to both languages (see RESULTS.md § methodology).
+
 ![Differences across query languages and database systems for the same user request](./docs/assets/querydifference.png)
 
 This repository contains both the data and code for:
