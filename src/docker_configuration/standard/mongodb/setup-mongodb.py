@@ -39,7 +39,7 @@ class LocalServer(object):
             authSource='admin',
             serverSelectionTimeoutMS=5000,
             connectTimeoutMS=20000,
-            socketTimeoutMS=20000
+            socketTimeoutMS=600000
         )
         self.database_name = {}
         self.database = config['database'] if 'database' in config else None
@@ -202,25 +202,102 @@ class LocalServer(object):
 
     # Embedding helper functions
     def embedding_update(self):
+        """
+        Groups all child documents in memory and writes each patient document
+        once with $set, instead of one $push per child document. Produces the
+        same nested structure as the per-document embed_* functions (kept below
+        for reference), but avoids the O(n^2) document rewrites that caused
+        socket timeouts on large collections.
+        """
         print(f"\n{'=' * 80}")
         print(f"Starting to embed objects in patient documents...")
         print(f"{'=' * 80}")
         start_time = time.time()
         self.processed = 0
-        self.embed_encounters_in_patients()
-        self.embed_observations_in_patients()
-        self.embed_conditions_in_patients()
-        self.embed_allergies_in_patients()
-        self.embed_medications_in_patients()
-        self.embed_careplans_in_patients()
-        self.embed_procedures_in_patients()
-        self.embed_immunizations_in_patients()
-        self.embed_imaging_studies_in_patients()
-        self.embed_devices_in_patients()
-        self.embed_supplies_in_patients()
-        self.embed_claims_in_patients()
-        self.embed_claims_transactions_in_patients()
-        self.embed_payer_transitions_in_patients()
+        db = self.client[f'{self.database_name}']
+
+        # 1) Group encounters per patient; index by (patient, encounter id)
+        encounters_by_patient = {}
+        enc_index = {}
+        for encounter in tqdm(db.encounters.find(),
+                              total=db.encounters.count_documents({}),
+                              desc="Grouping encounters"):
+            patient_id = encounter.pop("PATIENT_REF")
+            encounters_by_patient.setdefault(patient_id, []).append(encounter)
+            enc_index.setdefault((patient_id, encounter["ENCOUNTER_ID"]), encounter)
+            self.processed += 1
+
+        # 2) Attach encounter-level children to their encounter
+        encounter_children = [
+            ("observations", "OBSERVATIONS"),
+            ("conditions", "CONDITIONS"),
+            ("allergies", "ALLERGIES"),
+            ("medications", "MEDICATIONS"),
+            ("careplans", "CAREPLANS"),
+            ("procedures", "PROCEDURES"),
+            ("immunizations", "IMMUNIZATIONS"),
+            ("imaging_studies", "IMAGING_STUDIES"),
+            ("devices", "DEVICES"),
+            ("supplies", "SUPPLIES"),
+        ]
+        for coll_name, field in encounter_children:
+            coll = db[coll_name]
+            for doc in tqdm(coll.find(),
+                            total=coll.count_documents({}),
+                            desc=f"Grouping {coll_name}"):
+                patient_id = doc.pop("PATIENT_REF")
+                encounter_id = doc.pop("ENCOUNTER_REF")
+                encounter = enc_index.get((patient_id, encounter_id))
+                if encounter is not None:
+                    encounter.setdefault(field, []).append(doc)
+                self.processed += 1
+
+        # 3) Claims per patient, with their transactions
+        claims_by_patient = {}
+        claim_index = {}
+        for claim in tqdm(db.claims.find(),
+                          total=db.claims.count_documents({}),
+                          desc="Grouping claims"):
+            patient_id = claim.pop("PATIENT_REF")
+            claims_by_patient.setdefault(patient_id, []).append(claim)
+            claim_index.setdefault((patient_id, claim["CLAIM_ID"]), claim)
+            self.processed += 1
+        for claim_transaction in tqdm(db.claims_transactions.find(),
+                                      total=db.claims_transactions.count_documents({}),
+                                      desc="Grouping claims_transactions"):
+            patient_id = claim_transaction.pop("PATIENT_REF")
+            claim_id = claim_transaction.pop("CLAIM_REF")
+            claim = claim_index.get((patient_id, claim_id))
+            if claim is not None:
+                claim.setdefault("CLAIM_TRANSACTIONS", []).append(claim_transaction)
+            self.processed += 1
+
+        # 4) Payer transitions per patient
+        payer_transitions_by_patient = {}
+        for payer_transition in tqdm(db.payer_transitions.find(),
+                                     total=db.payer_transitions.count_documents({}),
+                                     desc="Grouping payer_transitions"):
+            patient_id = payer_transition.pop("PATIENT_REF")
+            payer_transitions_by_patient.setdefault(patient_id, []).append(payer_transition)
+            self.processed += 1
+
+        # 5) One update per patient
+        patient_ids = (set(encounters_by_patient) | set(claims_by_patient)
+                       | set(payer_transitions_by_patient))
+        for patient_id in tqdm(patient_ids, desc="Updating patients"):
+            update = {}
+            if patient_id in encounters_by_patient:
+                update["ENCOUNTERS"] = encounters_by_patient[patient_id]
+            if patient_id in claims_by_patient:
+                update["CLAIMS"] = claims_by_patient[patient_id]
+            if patient_id in payer_transitions_by_patient:
+                update["PAYER_TRANSITIONS"] = payer_transitions_by_patient[patient_id]
+            db.patients.update_one({"PATIENT_ID": patient_id}, {"$set": update})
+
+        # 6) Drop the now-embedded source collections
+        for coll_name in (["encounters"] + [c for c, _ in encounter_children]
+                          + ["claims", "claims_transactions", "payer_transitions"]):
+            db[coll_name].drop()
 
         elapsed_time = time.time() - start_time
         print(f"\n{'=' * 80}")
@@ -1093,7 +1170,7 @@ def wait_for_db(max_retries=60, delay_seconds=2):
                 authSource='admin',
                 serverSelectionTimeoutMS=5000,
                 connectTimeoutMS= 20000,
-                socketTimeoutMS=20000
+                socketTimeoutMS=600000
             )
             print("Waiting for server to respond...")
             time.sleep(2)  # Give MongoDB a moment to respond
