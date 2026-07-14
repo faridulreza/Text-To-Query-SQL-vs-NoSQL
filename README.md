@@ -16,7 +16,9 @@
 >
 > **Headline:** SQL remains decisively easier for LLMs than MQL — 58.5% vs. 43.5%
 > execution accuracy few-shot, and 48.0% vs. 18.4% zero-shot — confirming the paper's
-> core finding at much higher absolute accuracy.
+> core finding at much higher absolute accuracy. A partial follow-up with the full-size
+> **`gpt-5.4`** (few-shot, identical 1,018-question subset) nearly closes the language gap:
+> 81.6% SQL vs. 78.4% MQL.
 > **📊 Full analysis, charts, and methodology: [RESULTS.md](./RESULTS.md)**
 >
 > Changes made in this fork:

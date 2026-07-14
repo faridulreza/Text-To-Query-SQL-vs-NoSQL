@@ -1,11 +1,13 @@
-# SQL vs. MQL Generation with GPT-5.4-nano on SM3-Text-to-Query
+# SQL vs. MQL Generation with GPT-5.4 Models on SM3-Text-to-Query
 
 **TL;DR: For the same natural-language questions over the same medical data, GPT-5.4-nano
 generates correct SQL substantially more often than correct MQL (MongoDB Query Language) —
 58.5% vs. 43.5% execution accuracy in the best (few-shot) setting. Without examples in the
 prompt, the gap explodes: 48.0% vs. 18.4%. MQL is also ~23% slower to generate: its
 JSON-heavy syntax (18.4% of output characters are braces, colons, quotes and `$` operators
-vs. 1.3% for SQL) roughly doubles the output tokens per answer.**
+vs. 1.3% for SQL) roughly doubles the output tokens per answer. A partial follow-up run with
+the full-size GPT-5.4 nearly closes the language gap (81.6% SQL vs. 78.4% MQL) — model
+capability buys back most of what the document model costs.**
 
 This is a partial re-run of the [SM3-Text-to-Query benchmark](https://arxiv.org/abs/2411.05521)
 (NeurIPS 2024) with a current-generation model. The original paper evaluated GPT-3.5-turbo-era
@@ -15,14 +17,21 @@ models; no results for newer models were available.
 
 ## Setup
 
+### Models
+
+| Model | Snapshot (from API responses) | Coverage | Calls |
+|---|---|---|---|
+| GPT-5.4-nano | `gpt-5.4-nano-2026-03-17` | main experiment: 3 prompt types × 1,300 questions × 2 languages | 7,800 |
+| GPT-5.4 | `gpt-5.4-2026-03-05` | follow-up: few-shot only, partial (1,078 SQL / 1,018 MQL — API credits exhausted mid-run) | 2,096 |
+
+Neither model spent reasoning tokens on any call (all `reasoning_tokens: 0` in the logs).
+
 | | |
 |---|---|
-| Model | `gpt-5.4-nano-2026-03-17` (exact snapshot, from API responses) |
 | Questions | 1,300 — stratified sample of the SM3 dev set (2,000), sampled by `question_type`, seed 42 (`data/train_dev/dev_1300.csv`) |
 | Query languages | SQL → PostgreSQL 15 · MQL → MongoDB 6.0 |
 | Prompt types | `schema_fewshots`, `schema_oneshot`, `schema_0shot` (schema always included) |
-| Total LLM calls | 7,800 (2 languages × 3 prompts × 1,300) |
-| Tokens | 22.35M input / 0.52M output (0 reasoning tokens) |
+| Tokens | nano: 22.35M in / 0.52M out · full: 6.74M in / 0.13M out |
 | Temperature | model default (GPT-5-family models reject non-default temperature) |
 | Date | 2026-07-14 |
 
@@ -136,7 +145,68 @@ embedded and unwind exactly the right path.
 Refusal handling on the 40 unanswerable questions was good in both languages (few-shot: 87.5%
 SQL, 90.0% MQL correctly refused).
 
-## Cost & latency
+## Bigger model, smaller gap: GPT-5.4 vs. GPT-5.4-nano
+
+A follow-up run with the full-size **GPT-5.4** (`gpt-5.4-2026-03-05`), few-shot prompt only.
+The run stopped early when API credits ran out — 1,078 SQL and 1,018 MQL questions completed.
+To keep every number in this section directly comparable, **all four cells (both models ×
+both languages) are evaluated on the identical first 1,018 questions**; the 60 extra SQL
+generations are excluded here (nano's numbers therefore shift slightly vs. the full-set
+table above).
+
+```mermaid
+xychart-beta
+    title "Execution accuracy, few-shot, identical 1,018 questions, %"
+    x-axis ["SQL", "MQL"]
+    y-axis "correct (%)" 0 --> 100
+    bar "gpt-5.4-nano" [58.4, 43.7]
+    bar "gpt-5.4" [81.6, 78.4]
+```
+
+| Few-shot (n = 1,018) | nano | full GPT-5.4 | Δ |
+|---|---|---|---|
+| SQL execution accuracy | 58.4% | **81.6%** | +23.3 pts |
+| MQL execution accuracy | 43.7% | **78.4%** | +34.7 pts |
+| **SQL − MQL gap** | **14.6 pts** | **3.2 pts** | — |
+| SQL valid | 97.0% | 98.7% | |
+| MQL valid | 97.7% | 98.3% | |
+
+Three observations:
+
+1. **Model capability buys back most of what the document model costs.** The full model gains
+   ~1.5× more on MQL (+34.7 pts) than on SQL (+23.3 pts), shrinking the SQL–MQL gap from 14.6
+   to 3.2 points. The *hard part* of MQL — reasoning about where data is nested — is exactly
+   what a stronger model improves at.
+2. **The nested-array classes recover dramatically.** The classes that cratered for nano
+   almost normalize under the full model (MQL, same subsets):
+   payers 23% → **99%**, conditions 19% → **97%**, immunizations 5% → **55%**,
+   supplies 6% → **50%**, medications 17% → **44%**, procedures 19% → **64%**.
+3. **One regression: refusals.** On the 31 unanswerable questions in the subset the full
+   model refuses *less* correctly than nano (SQL 71.0% vs. 83.9%; MQL 64.5% vs. 87.1%) —
+   the stronger model is more inclined to attempt an answer where the benchmark expects
+   *"No answer possible based on given input"*.
+
+The latency/verbosity pattern from nano persists unchanged: GPT-5.4 averaged 1.39 s per SQL
+call vs. 1.75 s per MQL call (+26%), with MQL answers at 99.5 output tokens vs. SQL's 31.2
+(3.2×) — the JSON syntax tax is a property of the language, not the model.
+
+### Cost of the follow-up run
+
+| | SQL | MQL | total |
+|---|---|---|---|
+| Calls | 1,078 | 1,018 | 2,096 |
+| Input tokens | 3.56M | 3.18M | 6.74M |
+| Output tokens | 33.6k | 101.3k | 134.9k |
+| Generation time | 25 min | 30 min | 55 min |
+
+`cost = 6.74M × input_price + 0.135M × output_price` — at GPT-5-class list pricing
+($1.25 / $10 per M) that is ≈ **$9.80**, versus ≈ **$1.30** for the *entire* 7,800-call nano
+experiment at nano-class pricing ($0.05 / $0.40 per M). Plug in your actual per-million rates.
+Roughly: the full model closed 80% of the language gap for ~7× the total spend.
+
+Per-question verdicts: `data/results/{sql,mql}/EXP1/dev_1300/eval_{sql,mql}_gpt-5.4.csv`.
+
+## Cost & latency (GPT-5.4-nano main run)
 
 | | SQL | MQL |
 |---|---|---|
