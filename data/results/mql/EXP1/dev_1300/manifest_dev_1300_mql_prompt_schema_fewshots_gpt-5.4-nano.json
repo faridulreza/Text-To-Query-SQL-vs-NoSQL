@@ -1,0 +1,27 @@
+{
+  "run_started": "2026-07-14T10:20:40.306421+00:00",
+  "experiment": "EXP1",
+  "llm_model": "gpt-5.4-nano",
+  "dataset": "dev_1300",
+  "n_questions": 1300,
+  "query_language": "mql",
+  "prompt_type": "prompt_schema_fewshots",
+  "prompt_template_chars": 4238,
+  "bm25_shots": 0,
+  "git_commit": "dd15ba5d141b1a88d2dbf41ba3cb19e8723f951f",
+  "python_version": "3.13.5",
+  "openai_version": "2.45.0",
+  "argv": [
+    "run_llm_exp1.py",
+    "--llm_models",
+    "gpt-5.4-nano",
+    "--datasets",
+    "dev_1300",
+    "--query_languages",
+    "mql",
+    "--prompt_types",
+    "prompt_schema_fewshots",
+    "prompt_schema_oneshot",
+    "prompt_schema_0shot"
+  ]
+}
